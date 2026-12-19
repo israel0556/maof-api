@@ -288,7 +288,7 @@ Requirements:
             const kr = await fetch('https://api.kie.ai/api/v1/jobs/createTask', {
               method: 'POST',
               headers: { Authorization: 'Bearer ' + KIE_KEY, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model: 'grok-imagine/text-to-video', input: { prompt: b.prompt, duration: Math.min(15, Math.max(6, b.duration || 6)), resolution: '480p', aspect_ratio: b.aspectRatio || '16:9', mode: 'normal' } })
+              body: JSON.stringify({ model: 'wan/2-2-a14b-text-to-video-turbo', input: { prompt: b.prompt, resolution: '480p', aspect_ratio: (b.aspectRatio === '9:16' ? '9:16' : '16:9') } })
             });
             const kj = await kr.json().catch(() => ({}));
             const kid = kj.data && (kj.data.taskId || kj.data.task_id);
@@ -317,7 +317,7 @@ Requirements:
           const nj = nr.json || {};
           const nid = nj.id || nj.task_id || (nj.data && (nj.data.id || nj.data.task_id));
           if (nr.status >= 200 && nr.status < 300 && nid) return send(res, 200, { id: 'novai:' + String(nid) });
-          novaiDetail = (nr.text || '').slice(0, 250);
+          novaiDetail += ' novai:' + (nr.text || '').slice(0, 200);
         }
         const payload = { model: 'agnes-video-2.5-flash', mode: 'text', prompt: b.prompt, aspect_ratio: b.aspectRatio || '16:9' };
         const r = await agnes('/v1/videos', { method: 'POST', body: JSON.stringify(payload) });
