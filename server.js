@@ -125,6 +125,31 @@ const server = http.createServer(async (req, res) => {
       if (!user) user = await createUser({ name: info.name || info.email, email: info.email.toLowerCase(), picture: info.picture || null, provider: 'google' });
       return send(res, 200, { token: makeToken(user), user: publicUser(user) });
     }
+    if (url.pathname === '/api/build' && req.method === 'POST') {
+      const b = await readBody(req);
+      const prompt = String(b.prompt || '').trim();
+      if (!prompt) return send(res, 400, { error: 'missing_prompt' });
+      const lang = b.lang === 'en' ? 'English' : 'Hebrew';
+      const kind = String(b.kind || 'site');
+      const sys = 'You are the build engine of Maof AI, an app/site builder. The user describes ANY website or app they want - not only businesses. It can be a portfolio, blog, recipe site, learning platform, community, event page, dashboard, shop, landing page, personal page, anything. Build exactly what they asked, in ' + lang + '. Reply with ONLY valid JSON, no markdown, in this shape: {"name":"short name","tagline":"one line","emoji":"one emoji","theme":{"primary":"#hex","accent":"#hex","bg":"#hex dark","text":"#hex"},"hero":{"headline":"strong specific headline about their topic","sub":"2 sentences specific to their request","cta":"button text"},"sections":[{"type":"features|cards|list|gallery|pricing|faq|stats|steps|testimonials|form","title":"section title","items":[{"title":"...","text":"specific real content, 1-2 sentences","emoji":"one emoji","price":"only for pricing"}]}]}. Include 4-6 sections that fit the request (a recipe site gets recipes and steps, a portfolio gets projects, a learning app gets lessons and stats, a shop gets products and pricing). All content must be specific to the user request, never generic business filler, never "my business". Kind requested: ' + kind + '.';
+      const tryChat = async (fn, model) => {
+        const r = await fn('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model, messages: [{ role: 'system', content: sys }, { role: 'user', content: prompt }], temperature: 0.7 }) });
+        const content = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+        if (!content) throw new Error('empty ' + r.status);
+        const clean = content.replace(/```json|```/g, '').trim();
+        const start = clean.indexOf('{'); const end = clean.lastIndexOf('}');
+        return JSON.parse(clean.slice(start, end + 1));
+      };
+      try {
+        let spec;
+        try { spec = await tryChat(agnes, 'agnes-2.0-flash'); }
+        catch (e1) { spec = await tryChat(novai, 'glm-4.6v-flash'); }
+        if (!spec || !spec.name || !spec.hero) throw new Error('bad spec');
+        return send(res, 200, { spec });
+      } catch (e) {
+        return send(res, 502, { error: 'build_failed', detail: String(e.message || e).slice(0, 200) });
+      }
+    }
     if (url.pathname === '/api/voice' && req.method === 'POST') {
       const b = await readBody(req);
       const text = String(b.text || '').trim();
