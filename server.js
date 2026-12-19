@@ -288,7 +288,7 @@ Requirements:
             const kr = await fetch('https://api.kie.ai/api/v1/jobs/createTask', {
               method: 'POST',
               headers: { Authorization: 'Bearer ' + KIE_KEY, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model: 'wan/2-2-a14b-text-to-video-turbo', input: { prompt: b.prompt, resolution: '480p', aspect_ratio: (b.aspectRatio === '9:16' ? '9:16' : '16:9') } })
+              body: JSON.stringify({ model: 'grok-imagine/text-to-video', input: { prompt: b.prompt, duration: Math.min(15, Math.max(6, b.duration || 6)), resolution: '480p', aspect_ratio: b.aspectRatio || '16:9', mode: 'normal' } })
             });
             const kj = await kr.json().catch(() => ({}));
             const kid = kj.data && (kj.data.taskId || kj.data.task_id);
