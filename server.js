@@ -141,9 +141,12 @@ const server = http.createServer(async (req, res) => {
         return JSON.parse(clean.slice(start, end + 1));
       };
       try {
-        let spec;
-        try { spec = await tryChat(agnes, 'agnes-2.0-flash'); }
-        catch (e1) { spec = await tryChat(novai, 'glm-4.6v-flash'); }
+        let spec = null; let lastErr = null;
+        const attempts = [[agnes, 'agnes-2.5-flash'], [agnes, 'agnes-2.0-flash'], [novai, 'glm-4.7-flash'], [novai, 'glm-4.6v-flash'], [novai, 'glm-4.1v-thinking-flash']];
+        for (const [fn, model] of attempts) {
+          try { spec = await tryChat(fn, model); if (spec) break; } catch (e) { lastErr = e; }
+        }
+        if (!spec) throw lastErr || new Error('all models failed');
         if (!spec || !spec.name || !spec.hero) throw new Error('bad spec');
         return send(res, 200, { spec });
       } catch (e) {
