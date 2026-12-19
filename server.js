@@ -129,6 +129,18 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       const text = String(b.text || '').trim();
       if (!text) return send(res, 400, { error: 'missing_text' });
+      const EDGE_VOICES = { male: 'he-IL-AvriNeural', 'male-deep': 'he-IL-AvriNeural', 'male-young': 'he-IL-AvriNeural', female: 'he-IL-HilaNeural', 'female-warm': 'he-IL-HilaNeural', 'female-young': 'he-IL-HilaNeural' };
+      try {
+        const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+        const tts = new MsEdgeTTS();
+        await tts.setMetadata(EDGE_VOICES[b.voice] || 'he-IL-AvriNeural', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+        const rate = Math.round(((Number(b.speed) || 1) - 1) * 100);
+        const { audioStream } = tts.toStream(text.slice(0, 3000), { rate: (rate >= 0 ? '+' : '') + rate + '%' });
+        const chunks = [];
+        await new Promise((resolve, reject) => { audioStream.on('data', c => chunks.push(c)); audioStream.on('end', resolve); audioStream.on('error', reject); });
+        const buf = Buffer.concat(chunks);
+        if (buf.length > 1000) return send(res, 200, { url: 'data:audio/mpeg;base64,' + buf.toString('base64') });
+      } catch (e) { console.error('edge tts', e.message); }
       if (!NOVAI_KEY) return send(res, 503, { error: 'not_configured' });
       const voice = VOICES[b.voice] || b.voice || VOICES.male;
       const r = await novai('/v1/audio/speech', { method: 'POST', body: JSON.stringify({ model: 'minimax-speech-2.8-hd', input: text.slice(0, 3000), voice, response_format: 'url', speed: Number(b.speed) || 1, emotion: b.style || undefined }) });
