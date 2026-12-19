@@ -177,6 +177,11 @@ Requirements:
         const start = content.indexOf('<!DOCTYPE');
         if (start > 0) content = content.slice(start);
         if (!content.includes('<html') || !content.includes('</html>')) throw new Error('incomplete html');
+        content = content
+          .replace(/<meta[^>]+http-equiv=["']refresh["'][^>]*>/gi, '')
+          .replace(/<base[^>]*>/gi, '')
+          .replace(/target=["']_(top|parent)["']/gi, '')
+          .replace(/https?:\/\/maof-studio\.onrender\.com[^"'\s]*/gi, '#');
         return content;
       };
       let html = null; let lastErr = null;
