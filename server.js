@@ -70,13 +70,28 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       if (!b.prompt) return send(res, 400, { error: 'missing_prompt' });
       const payload = {
-        model: b.model || 'agnes-video-v2.0',
-        prompt: b.prompt
+        model: 'agnes-video-2.5-flash',
+        mode: 'text',
+        prompt: b.prompt,
+        aspect_ratio: b.aspectRatio || '16:9'
       };
-      if (b.duration) payload.duration = Number(b.duration);
-      if (b.aspectRatio) payload.aspect_ratio = b.aspectRatio;
-      if (b.image) payload.image = b.image;
-      const r = await agnes('/v1/videos', { method: 'POST', body: JSON.stringify(payload) });
+      let r = await agnes('/v1/videos', { method: 'POST', body: JSON.stringify(payload) });
+      if (r.status >= 400) {
+        const frames = { 5: 121, 10: 241, 15: 361 }[Number(b.duration)] || 121;
+        const dims = { '16:9': [1152, 648], '9:16': [648, 1152], '1:1': [768, 768] }[b.aspectRatio] || [1152, 648];
+        r = await agnes('/v1/videos', {
+          method: 'POST',
+          body: JSON.stringify({
+            model: 'agnes-video-v2.0',
+            mode: 'ti2vid',
+            prompt: b.prompt,
+            width: dims[0],
+            height: dims[1],
+            num_frames: frames,
+            frame_rate: 24
+          })
+        });
+      }
       const j = r.json || {};
       const id = j.video_id || j.id || j.task_id || (j.data && (j.data.video_id || j.data.id));
       if (r.status >= 200 && r.status < 300 && id) return send(res, 200, { id: String(id) });
@@ -86,7 +101,7 @@ const server = http.createServer(async (req, res) => {
     const m = url.pathname.match(/^\/api\/video\/(.+)$/);
     if (m && req.method === 'GET') {
       const id = decodeURIComponent(m[1]);
-      let r = await agnes('/agnesapi?video_id=' + encodeURIComponent(id));
+      let r = await agnes('/agnesapi?video_id=' + encodeURIComponent(id) + '&model_name=agnes-video-2.5-flash');
       if (r.status >= 400) r = await agnes('/v1/videos/' + encodeURIComponent(id));
       const j = r.json || {};
       const d = j.data || j;
