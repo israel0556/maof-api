@@ -2,6 +2,7 @@ const http = require('http');
 
 const PORT = process.env.PORT || 3000;
 const KEY = process.env.AGNES_API_KEY || '';
+const NOVAI_KEY = process.env.NOVAI_API_KEY || '';
 const BASE = 'https://apihub.agnes-ai.com';
 
 function send(res, code, obj) {
@@ -28,6 +29,21 @@ async function agnes(path, options = {}) {
     ...options,
     headers: {
       'Authorization': 'Bearer ' + KEY,
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    }
+  });
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: r.status, json, text };
+}
+
+async function novai(path, options = {}) {
+  const r = await fetch('https://aiapi-pro.com' + path, {
+    ...options,
+    headers: {
+      'Authorization': 'Bearer ' + NOVAI_KEY,
       'Content-Type': 'application/json',
       ...(options.headers || {})
     }
@@ -69,6 +85,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/video' && req.method === 'POST') {
       const b = await readBody(req);
       if (!b.prompt) return send(res, 400, { error: 'missing_prompt' });
+      if (NOVAI_KEY) {
+        const nr = await novai('/v1/video/generations', {
+          method: 'POST',
+          body: JSON.stringify({ model: 'cogvideox-flash', prompt: b.prompt })
+        });
+        const nj = nr.json || {};
+        const nid = nj.id || nj.task_id || (nj.data && (nj.data.id || nj.data.task_id));
+        if (nr.status >= 200 && nr.status < 300 && nid) return send(res, 200, { id: 'novai:' + String(nid) });
+      }
       const payload = {
         model: 'agnes-video-2.5-flash',
         mode: 'text',
@@ -102,6 +127,16 @@ const server = http.createServer(async (req, res) => {
     const m = url.pathname.match(/^\/api\/video\/(.+)$/);
     if (m && req.method === 'GET') {
       const id = decodeURIComponent(m[1]);
+      if (id.startsWith('novai:') && NOVAI_KEY) {
+        const nid = id.slice(6);
+        let nr = await novai('/v1/video/tasks/' + encodeURIComponent(nid));
+        if (nr.status >= 400) nr = await novai('/v1/video/generations/' + encodeURIComponent(nid));
+        const nj = nr.json || {};
+        const nd = nj.data || nj;
+        const nurl = nd.url || nd.video_url || nd.output_url || (Array.isArray(nd.output) && nd.output[0]) || (nd.result && nd.result.url) || null;
+        const nstatus = String(nd.status || nd.state || (nurl ? 'completed' : 'processing')).toLowerCase();
+        return send(res, 200, { status: nstatus, url: nurl });
+      }
       let r = await agnes('/agnesapi?video_id=' + encodeURIComponent(id) + '&model_name=agnes-video-2.5-flash');
       if (r.status >= 400) r = await agnes('/v1/videos/' + encodeURIComponent(id));
       const j = r.json || {};
