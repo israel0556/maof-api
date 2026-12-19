@@ -76,6 +76,7 @@ const server = http.createServer(async (req, res) => {
         aspect_ratio: b.aspectRatio || '16:9'
       };
       let r = await agnes('/v1/videos', { method: 'POST', body: JSON.stringify(payload) });
+      const primary = r;
       if (r.status >= 400) {
         const frames = { 5: 121, 10: 241, 15: 361 }[Number(b.duration)] || 121;
         const dims = { '16:9': [1152, 648], '9:16': [648, 1152], '1:1': [768, 768] }[b.aspectRatio] || [1152, 648];
@@ -95,7 +96,7 @@ const server = http.createServer(async (req, res) => {
       const j = r.json || {};
       const id = j.video_id || j.id || j.task_id || (j.data && (j.data.video_id || j.data.id));
       if (r.status >= 200 && r.status < 300 && id) return send(res, 200, { id: String(id) });
-      return send(res, r.status >= 400 ? r.status : 502, { error: 'video_failed', detail: (r.text || '').slice(0, 300) });
+      return send(res, r.status >= 400 ? r.status : 502, { error: 'video_failed', detail: ('primary: ' + (primary.text || '') + ' | fallback: ' + (r.text || '')).slice(0, 600) });
     }
 
     const m = url.pathname.match(/^\/api\/video\/(.+)$/);
