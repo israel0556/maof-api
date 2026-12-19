@@ -140,13 +140,13 @@ const server = http.createServer(async (req, res) => {
         await new Promise((resolve, reject) => { audioStream.on('data', c => chunks.push(c)); audioStream.on('end', resolve); audioStream.on('error', reject); });
         const buf = Buffer.concat(chunks);
         if (buf.length > 1000) return send(res, 200, { url: 'data:audio/mpeg;base64,' + buf.toString('base64') });
-      } catch (e) { console.error('edge tts', e.message); }
+      } catch (e) { console.error('edge tts', e.message); global.__edgeErr = e.message; }
       if (!NOVAI_KEY) return send(res, 503, { error: 'not_configured' });
       const voice = VOICES[b.voice] || b.voice || VOICES.male;
       const r = await novai('/v1/audio/speech', { method: 'POST', body: JSON.stringify({ model: 'minimax-speech-2.8-hd', input: text.slice(0, 3000), voice, response_format: 'url', speed: Number(b.speed) || 1, emotion: b.style || undefined }) });
       const audioUrl = r.json && (r.json.audio_url || r.json.url);
       if (r.status >= 200 && r.status < 300 && audioUrl) return send(res, 200, { url: audioUrl });
-      return send(res, r.status >= 400 ? r.status : 502, { error: 'voice_failed', detail: (r.text || '').slice(0, 300) });
+      return send(res, r.status >= 400 ? r.status : 502, { error: 'voice_failed', detail: ((global.__edgeErr || '') + ' | ' + (r.text || '')).slice(0, 400) });
     }
     if (!KEY) return send(res, 503, { error: 'not_configured' });
 
