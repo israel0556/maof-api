@@ -1,9 +1,45 @@
 const http = require('http');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const KEY = process.env.AGNES_API_KEY || '';
 const NOVAI_KEY = process.env.NOVAI_API_KEY || '';
 const BASE = 'https://apihub.agnes-ai.com';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const AUTH_SECRET = process.env.AUTH_SECRET || 'maof-studio-secret-change-me';
+let pool = null;
+if (process.env.DATABASE_URL) {
+  try {
+    const { Pool } = require('pg');
+    pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL.includes('render.com') ? { rejectUnauthorized: false } : undefined });
+    pool.query(`CREATE TABLE IF NOT EXISTS maof_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, pass_hash TEXT, picture TEXT, provider TEXT DEFAULT 'email', created_at TIMESTAMPTZ DEFAULT now())`).catch(e => console.error('db init', e.message));
+  } catch (e) { console.error('pg load', e.message); }
+}
+const memUsers = new Map();
+async function findUser(email) {
+  if (pool) { const r = await pool.query('SELECT * FROM maof_users WHERE email=$1', [email]); return r.rows[0] || null; }
+  return memUsers.get(email) || null;
+}
+async function createUser(u) {
+  if (pool) {
+    const r = await pool.query('INSERT INTO maof_users (name,email,pass_hash,picture,provider) VALUES ($1,$2,$3,$4,$5) RETURNING *', [u.name, u.email, u.pass_hash || null, u.picture || null, u.provider || 'email']);
+    return r.rows[0];
+  }
+  memUsers.set(u.email, u); return u;
+}
+function hashPass(pass) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(pass, salt, 64).toString('hex'); }
+function verifyPass(pass, stored) {
+  if (!stored) return false;
+  const [salt, hash] = stored.split(':');
+  const calc = crypto.scryptSync(pass, salt, 64).toString('hex');
+  return hash.length === calc.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(calc));
+}
+function makeToken(user) {
+  const payload = Buffer.from(JSON.stringify({ email: user.email, name: user.name, picture: user.picture || null, exp: Date.now() + 30*24*3600*1000 })).toString('base64url');
+  return payload + '.' + crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
+}
+function publicUser(u) { return { name: u.name, email: u.email, picture: u.picture || null }; }
+const VOICES = { male: 'male-qn-qingse', 'male-deep': 'male-qn-jingying', 'male-young': 'male-qn-badao', female: 'female-shaonv', 'female-warm': 'female-yujie', 'female-young': 'female-tianmei' };
 
 function send(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -11,7 +47,7 @@ function send(res, code, obj) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
   });
   res.end(body);
 }
@@ -59,7 +95,46 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, keyConfigured: !!KEY, time: new Date().toISOString() });
+      return send(res, 200, { ok: true, keyConfigured: !!KEY, db: !!pool, google: !!GOOGLE_CLIENT_ID, time: new Date().toISOString() });
+    }
+    if (url.pathname === '/api/auth/config') return send(res, 200, { googleClientId: GOOGLE_CLIENT_ID });
+    if (url.pathname === '/api/auth/register' && req.method === 'POST') {
+      const b = await readBody(req);
+      const name = String(b.name || '').trim();
+      const email = String(b.email || '').trim().toLowerCase();
+      const password = String(b.password || '');
+      if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 6) return send(res, 400, { error: 'invalid', message: 'נא למלא שם, אימייל תקין וסיסמה של 6 תווים לפחות' });
+      if (await findUser(email)) return send(res, 409, { error: 'exists', message: 'האימייל כבר רשום, אפשר להתחבר' });
+      const user = await createUser({ name, email, pass_hash: hashPass(password), provider: 'email' });
+      return send(res, 200, { token: makeToken(user), user: publicUser(user) });
+    }
+    if (url.pathname === '/api/auth/login' && req.method === 'POST') {
+      const b = await readBody(req);
+      const email = String(b.email || '').trim().toLowerCase();
+      const user = await findUser(email);
+      if (!user || !verifyPass(String(b.password || ''), user.pass_hash)) return send(res, 401, { error: 'bad_credentials', message: 'אימייל או סיסמה לא נכונים' });
+      return send(res, 200, { token: makeToken(user), user: publicUser(user) });
+    }
+    if (url.pathname === '/api/auth/google' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (!b.credential) return send(res, 400, { error: 'missing_credential' });
+      const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(b.credential));
+      const info = await r.json().catch(() => ({}));
+      if (!r.ok || !info.email || (GOOGLE_CLIENT_ID && info.aud !== GOOGLE_CLIENT_ID)) return send(res, 401, { error: 'google_failed', message: 'ההתחברות עם Google נכשלה' });
+      let user = await findUser(info.email.toLowerCase());
+      if (!user) user = await createUser({ name: info.name || info.email, email: info.email.toLowerCase(), picture: info.picture || null, provider: 'google' });
+      return send(res, 200, { token: makeToken(user), user: publicUser(user) });
+    }
+    if (url.pathname === '/api/voice' && req.method === 'POST') {
+      const b = await readBody(req);
+      const text = String(b.text || '').trim();
+      if (!text) return send(res, 400, { error: 'missing_text' });
+      if (!NOVAI_KEY) return send(res, 503, { error: 'not_configured' });
+      const voice = VOICES[b.voice] || b.voice || VOICES.male;
+      const r = await novai('/v1/audio/speech', { method: 'POST', body: JSON.stringify({ model: 'minimax-speech-2.8-hd', input: text.slice(0, 3000), voice, response_format: 'url', speed: Number(b.speed) || 1, emotion: b.style || undefined }) });
+      const audioUrl = r.json && (r.json.audio_url || r.json.url);
+      if (r.status >= 200 && r.status < 300 && audioUrl) return send(res, 200, { url: audioUrl });
+      return send(res, r.status >= 400 ? r.status : 502, { error: 'voice_failed', detail: (r.text || '').slice(0, 300) });
     }
     if (!KEY) return send(res, 503, { error: 'not_configured' });
 
@@ -153,3 +228,4 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => console.log('maof-api listening on ' + PORT));
+// --- appended modules loaded via require hook below ---
