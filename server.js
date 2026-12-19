@@ -153,6 +153,41 @@ const server = http.createServer(async (req, res) => {
         return send(res, 502, { error: 'build_failed', detail: String(e.message || e).slice(0, 200) });
       }
     }
+    if (url.pathname === '/api/build-html' && req.method === 'POST') {
+      const b = await readBody(req);
+      const prompt = String(b.prompt || '').trim();
+      if (!prompt) return send(res, 400, { error: 'missing_prompt' });
+      const lang = b.lang === 'en' ? 'English' : 'Hebrew';
+      const kind = String(b.kind || 'site');
+      const dir = b.lang === 'en' ? 'ltr' : 'rtl';
+      const sys = `You are Maof AI, a world-class product builder like Base44/Lovable. Build a COMPLETE, polished, working ${kind} as ONE self-contained HTML file, exactly what the user asked - any topic, not only business. Language: ${lang}, dir=${dir}.
+Requirements:
+- Output ONLY the HTML document starting with <!DOCTYPE html>. No markdown fences, no explanations.
+- Stunning modern design: rich gradients, glassmorphism, smooth animations, beautiful typography (system fonts), generous spacing, rounded cards, shadows. Dark premium look unless the topic asks otherwise. Fully responsive mobile-first, no horizontal overflow, no overlapping elements.
+- Real specific content about the user's topic - never lorem ipsum, never generic filler. Rich sections fitting the request.
+- Interactive and functional: working buttons, tabs, filters, forms with validation and success message, counters, sliders, FAQ accordions, cart/list logic with localStorage where relevant. For an app: app shell with bottom navigation and switching screens, real state. For a game: fully playable canvas game with touch + keyboard, score/lives/levels, start and game-over screens.
+- SEO 100%: <title>, meta description, keywords, robots, canonical placeholder, Open Graph + Twitter cards, JSON-LD structured data, semantic header/main/section/footer, single h1, alt text, aria labels.
+- All CSS in <style>, all JS in <script> at end of body. No external resources except emoji. No broken links: anchor links scroll inside the page.
+- Keep it under ~700 lines but complete and impressive.`;
+      const tryHtml = async (fn, model) => {
+        const r = await fn('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model, messages: [{ role: 'system', content: sys }, { role: 'user', content: prompt }], temperature: 0.75, max_tokens: 12000 }) });
+        let content = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+        if (!content) throw new Error('empty ' + r.status);
+        content = content.replace(/```html|```/g, '').trim();
+        const start = content.indexOf('<!DOCTYPE');
+        if (start > 0) content = content.slice(start);
+        if (!content.includes('<html') || !content.includes('</html>')) throw new Error('incomplete html');
+        return content;
+      };
+      let html = null; let lastErr = null;
+      const attempts = [[agnes, 'agnes-2.5-flash'], [agnes, 'agnes-2.0-flash'], [novai, 'glm-4.7-flash'], [novai, 'glm-4.6v-flash']];
+      for (const [fn, model] of attempts) {
+        try { html = await tryHtml(fn, model); if (html) break; } catch (e) { lastErr = e; }
+      }
+      if (!html) return send(res, 502, { error: 'build_failed', detail: String(lastErr && lastErr.message || '').slice(0, 200) });
+      const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+      return send(res, 200, { html, name: titleMatch ? titleMatch[1].trim() : prompt.slice(0, 40) });
+    }
     if (url.pathname === '/api/voice' && req.method === 'POST') {
       const b = await readBody(req);
       const text = String(b.text || '').trim();
