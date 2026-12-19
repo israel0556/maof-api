@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const KEY = process.env.AGNES_API_KEY || '';
 const NOVAI_KEY = process.env.NOVAI_API_KEY || '';
+const VMODEL_KEY = process.env.VMODEL_API_KEY || '';
+const KIE_KEY = process.env.KIE_API_KEY || '';
 const BASE = 'https://apihub.agnes-ai.com';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const AUTH_SECRET = process.env.AUTH_SECRET || 'maof-studio-secret-change-me';
@@ -281,6 +283,32 @@ Requirements:
       if (!b.prompt) return send(res, 400, { error: 'missing_prompt' });
       let novaiDetail = '';
       for (let attempt = 0; attempt < 12; attempt++) {
+        if (KIE_KEY && attempt === 0) {
+          try {
+            const kr = await fetch('https://api.kie.ai/api/v1/jobs/createTask', {
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + KIE_KEY, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: 'grok-imagine/text-to-video', input: { prompt: b.prompt, duration: Math.min(15, Math.max(6, b.duration || 6)), resolution: '480p', aspect_ratio: b.aspectRatio || '16:9', mode: 'normal' } })
+            });
+            const kj = await kr.json().catch(() => ({}));
+            const kid = kj.data && (kj.data.taskId || kj.data.task_id);
+            if (kr.ok && kid) return send(res, 200, { id: 'kie:' + String(kid) });
+            novaiDetail += ' kie:' + JSON.stringify(kj).slice(0, 200);
+          } catch (e) { novaiDetail += ' kie:' + e.message; }
+        }
+        if (VMODEL_KEY && attempt === 0) {
+          try {
+            const vr = await fetch('https://api.vmodel.ai/api/tasks/v1/create', {
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + VMODEL_KEY, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ version: 'bytedance/seedance-1-lite:7f7992a2f460e9985c09d536b88a2a437a6d28abcd5824c1e3443df139bf31d5', input: { prompt: b.prompt, duration: Math.min(10, Math.max(5, b.duration || 5)), resolution: '480p', aspect_ratio: b.aspectRatio || '16:9' } })
+            });
+            const vj = await vr.json().catch(() => ({}));
+            const vid = vj.task_id || vj.id || (vj.data && (vj.data.task_id || vj.data.id));
+            if (vr.ok && vid) return send(res, 200, { id: 'vmodel:' + String(vid) });
+            novaiDetail += ' vmodel:' + JSON.stringify(vj).slice(0, 200);
+          } catch (e) { novaiDetail += ' vmodel:' + e.message; }
+        }
         if (NOVAI_KEY) {
           const nr = await novai('/v1/video/generations', {
             method: 'POST',
@@ -332,6 +360,29 @@ Requirements:
     const m = url.pathname.match(/^\/api\/video\/(.+)$/);
     if (m && req.method === 'GET') {
       const id = decodeURIComponent(m[1]);
+      if (id.startsWith('kie:')) {
+        const tid = id.slice(4);
+        const r = await fetch('https://api.kie.ai/api/v1/jobs/recordInfo?taskId=' + encodeURIComponent(tid), { headers: { Authorization: 'Bearer ' + KIE_KEY } });
+        const j = await r.json().catch(() => ({}));
+        const d = j.data || {};
+        let url = null;
+        try { const rj = typeof d.resultJson === 'string' ? JSON.parse(d.resultJson) : d.resultJson; url = rj && ((rj.resultUrls && rj.resultUrls[0]) || rj.url || (rj.urls && rj.urls[0])); } catch (e) {}
+        if (url) return send(res, 200, { status: 'completed', url });
+        if (d.state === 'fail' || d.state === 'failed') return send(res, 200, { status: 'failed' });
+        return send(res, 200, { status: 'processing' });
+      }
+      if (id.startsWith('vmodel:')) {
+        const tid = id.slice(7);
+        const r = await fetch('https://api.vmodel.ai/api/tasks/v1/get/' + encodeURIComponent(tid), { headers: { Authorization: 'Bearer ' + VMODEL_KEY } });
+        const j = await r.json().catch(() => ({}));
+        const d = j.data || j;
+        const out = d.output || d.result || d.outputs;
+        const url = Array.isArray(out) ? (typeof out[0] === 'string' ? out[0] : out[0] && out[0].url) : (out && out.url) || d.url;
+        const st = String(d.status || '').toLowerCase();
+        if (url) return send(res, 200, { status: 'completed', url });
+        if (st.includes('fail') || st.includes('error')) return send(res, 200, { status: 'failed' });
+        return send(res, 200, { status: 'processing' });
+      }
       if (id.startsWith('novai:') && NOVAI_KEY) {
         const nid = id.slice(6);
         let nr = await novai('/v1/video/tasks/' + encodeURIComponent(nid));
