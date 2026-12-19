@@ -135,7 +135,7 @@ const server = http.createServer(async (req, res) => {
         const nd = nj.data || nj;
         const nurl = nd.url || nd.video_url || nd.output_url || (Array.isArray(nd.output) && nd.output[0]) || (nd.result && nd.result.url) || null;
         const nstatus = String(nd.status || nd.state || (nurl ? 'completed' : 'processing')).toLowerCase();
-        return send(res, 200, { status: nstatus, url: nurl });
+        return send(res, 200, { status: nstatus, url: nurl, raw: (nr.text || '').slice(0, 800) });
       }
       let r = await agnes('/agnesapi?video_id=' + encodeURIComponent(id) + '&model_name=agnes-video-2.5-flash');
       if (r.status >= 400) r = await agnes('/v1/videos/' + encodeURIComponent(id));
