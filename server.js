@@ -6,6 +6,9 @@ const KEY = process.env.AGNES_API_KEY || '';
 const NOVAI_KEY = process.env.NOVAI_API_KEY || '';
 const VMODEL_KEY = process.env.VMODEL_API_KEY || '';
 const KIE_KEY = process.env.KIE_API_KEY || '';
+const PIAPI_KEY = process.env.PIAPI_API_KEY || '';
+const WAVESPEED_KEY = process.env.WAVESPEED_API_KEY || '';
+const EMIX_KEY = process.env.EMIX_API_KEY || '';
 const BASE = 'https://apihub.agnes-ai.com';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const AUTH_SECRET = process.env.AUTH_SECRET || 'maof-studio-secret-change-me';
@@ -283,6 +286,34 @@ Requirements:
       if (!b.prompt) return send(res, 400, { error: 'missing_prompt' });
       let novaiDetail = '';
       for (let attempt = 0; attempt < 3; attempt++) {
+        if (PIAPI_KEY && attempt === 0) {
+          for (const tt of ['fast-txt2video', 'txt2video']) {
+            try {
+              const pr = await fetch('https://api.piapi.ai/api/v1/task', {
+                method: 'POST',
+                headers: { 'X-API-Key': PIAPI_KEY, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model: 'Qubico/hunyuan', task_type: tt, input: { prompt: b.prompt, aspect_ratio: b.aspectRatio || '16:9' } })
+              });
+              const pj = await pr.json().catch(() => ({}));
+              const pid = pj.task_id || (pj.data && pj.data.task_id);
+              if (pr.ok && pid) return send(res, 200, { id: 'piapi:' + String(pid) });
+              novaiDetail += ' piapi-' + tt + ':' + JSON.stringify(pj).slice(0, 150);
+            } catch (e) { novaiDetail += ' piapi:' + e.message; }
+          }
+        }
+        if (EMIX_KEY && attempt === 0) {
+          try {
+            const er = await fetch('https://emix.ai/api/v1/client/tasks', {
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + EMIX_KEY, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: 'bytedance/v1-lite-text-to-video', input: { prompt: b.prompt, duration: 5, resolution: '480p', aspect_ratio: b.aspectRatio || '16:9' } })
+            });
+            const ej = await er.json().catch(() => ({}));
+            const eid = ej.task_id || ej.id || (ej.data && (ej.data.task_id || ej.data.id));
+            if (er.ok && eid) return send(res, 200, { id: 'emix:' + String(eid) });
+            novaiDetail += ' emix:' + JSON.stringify(ej).slice(0, 150);
+          } catch (e) { novaiDetail += ' emix:' + e.message; }
+        }
         if (KIE_KEY && attempt === 0) {
           try {
             const kr = await fetch('https://api.kie.ai/api/v1/jobs/createTask', {
@@ -360,6 +391,30 @@ Requirements:
     const m = url.pathname.match(/^\/api\/video\/(.+)$/);
     if (m && req.method === 'GET') {
       const id = decodeURIComponent(m[1]);
+      if (id.startsWith('piapi:')) {
+        const tid = id.slice(6);
+        const r = await fetch('https://api.piapi.ai/api/v1/task/' + encodeURIComponent(tid), { headers: { 'X-API-Key': PIAPI_KEY } });
+        const j = await r.json().catch(() => ({}));
+        const d = j.data || j;
+        const out = d.output || {};
+        const url = out.video_url || out.url || (Array.isArray(out.works) && out.works[0] && (out.works[0].video && out.works[0].video.resource || out.works[0].resource)) || d.video_url || null;
+        const st = String(d.status || '').toLowerCase();
+        if (url) return send(res, 200, { status: 'completed', url });
+        if (st.includes('fail') || st.includes('error')) return send(res, 200, { status: 'failed' });
+        return send(res, 200, { status: 'processing' });
+      }
+      if (id.startsWith('emix:')) {
+        const tid = id.slice(5);
+        const r = await fetch('https://emix.ai/api/v1/client/tasks/' + encodeURIComponent(tid), { headers: { Authorization: 'Bearer ' + EMIX_KEY } });
+        const j = await r.json().catch(() => ({}));
+        const d = j.data || j;
+        const out = d.output || d.result || {};
+        const url = out.video_url || out.url || (Array.isArray(out) && out[0]) || d.video_url || d.url || null;
+        const st = String(d.status || '').toLowerCase();
+        if (url) return send(res, 200, { status: 'completed', url });
+        if (st.includes('fail') || st.includes('error')) return send(res, 200, { status: 'failed' });
+        return send(res, 200, { status: 'processing' });
+      }
       if (id.startsWith('kie:')) {
         const tid = id.slice(4);
         const r = await fetch('https://api.kie.ai/api/v1/jobs/recordInfo?taskId=' + encodeURIComponent(tid), { headers: { Authorization: 'Bearer ' + KIE_KEY } });
