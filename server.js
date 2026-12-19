@@ -282,7 +282,7 @@ Requirements:
       const b = await readBody(req);
       if (!b.prompt) return send(res, 400, { error: 'missing_prompt' });
       let novaiDetail = '';
-      for (let attempt = 0; attempt < 12; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         if (KIE_KEY && attempt === 0) {
           try {
             const kr = await fetch('https://api.kie.ai/api/v1/jobs/createTask', {
@@ -324,7 +324,7 @@ Requirements:
         const j = r.json || {};
         const id = j.video_id || j.id || j.task_id || (j.data && (j.data.video_id || j.data.id));
         if (r.status >= 200 && r.status < 300 && id) return send(res, 200, { id: String(id) });
-        if (attempt === 11) return send(res, 502, { error: 'video_failed', detail: ('novai: ' + novaiDetail + ' | agnes: ' + (r.text || '')).slice(0, 600) });
+        if (attempt === 2) return send(res, 502, { error: 'video_failed', detail: ('novai: ' + novaiDetail + ' | agnes: ' + (r.text || '')).slice(0, 600) });
         await new Promise((resolve) => setTimeout(resolve, 20000));
       }
       const payload = {
