@@ -12,6 +12,7 @@ if (process.env.DATABASE_URL) {
   try {
     const { Pool } = require('pg');
     pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL.includes('render.com') ? { rejectUnauthorized: false } : undefined });
+    pool.query(`CREATE TABLE IF NOT EXISTS maof_creations (id SERIAL PRIMARY KEY, email TEXT NOT NULL, type TEXT NOT NULL, title TEXT, content TEXT, created_at TIMESTAMPTZ DEFAULT now())`).catch(e => console.error('db creations', e.message));
     pool.query(`CREATE TABLE IF NOT EXISTS maof_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, pass_hash TEXT, picture TEXT, provider TEXT DEFAULT 'email', created_at TIMESTAMPTZ DEFAULT now())`).catch(e => console.error('db init', e.message));
   } catch (e) { console.error('pg load', e.message); }
 }
@@ -38,6 +39,16 @@ function makeToken(user) {
   const payload = Buffer.from(JSON.stringify({ email: user.email, name: user.name, picture: user.picture || null, exp: Date.now() + 30*24*3600*1000 })).toString('base64url');
   return payload + '.' + crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
 }
+function verifyToken(token) {
+  try {
+    const [payload, sig] = String(token || '').split('.');
+    const calc = crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
+    if (!sig || sig.length !== calc.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(calc))) return null;
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    if (!data.email || data.exp < Date.now()) return null;
+    return data;
+  } catch { return null; }
+}
 function publicUser(u) { return { name: u.name, email: u.email, picture: u.picture || null }; }
 const VOICES = { male: 'male-qn-qingse', 'male-deep': 'male-qn-jingying', 'male-young': 'male-qn-badao', female: 'female-shaonv', 'female-warm': 'female-yujie', 'female-young': 'female-tianmei' };
 
@@ -46,7 +57,7 @@ function send(res, code, obj) {
   res.writeHead(code, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization'
   });
   res.end(body);
@@ -124,6 +135,34 @@ const server = http.createServer(async (req, res) => {
       let user = await findUser(info.email.toLowerCase());
       if (!user) user = await createUser({ name: info.name || info.email, email: info.email.toLowerCase(), picture: info.picture || null, provider: 'google' });
       return send(res, 200, { token: makeToken(user), user: publicUser(user) });
+    }
+    if (url.pathname === '/api/creations' && req.method === 'POST') {
+      const auth = verifyToken((req.headers.authorization || '').replace('Bearer ', ''));
+      if (!auth) return send(res, 401, { error: 'login_required' });
+      const b = await readBody(req);
+      const type = String(b.type || 'site').slice(0, 30);
+      const title = String(b.title || '').slice(0, 200);
+      const content = String(b.content || '');
+      if (!content || content.length > 1800000) return send(res, 400, { error: 'bad_content' });
+      if (pool) {
+        const r = await pool.query('INSERT INTO maof_creations (email,type,title,content) VALUES ($1,$2,$3,$4) RETURNING id, created_at', [auth.email, type, title, content]);
+        return send(res, 200, { id: r.rows[0].id, created_at: r.rows[0].created_at });
+      }
+      return send(res, 503, { error: 'no_db' });
+    }
+    if (url.pathname === '/api/creations' && req.method === 'GET') {
+      const auth = verifyToken((req.headers.authorization || '').replace('Bearer ', ''));
+      if (!auth) return send(res, 401, { error: 'login_required' });
+      if (!pool) return send(res, 200, { items: [] });
+      const r = await pool.query('SELECT id,type,title,content,created_at FROM maof_creations WHERE email=$1 ORDER BY id DESC LIMIT 100', [auth.email]);
+      return send(res, 200, { items: r.rows });
+    }
+    const delMatch = url.pathname.match(/^\/api\/creations\/(\d+)$/);
+    if (delMatch && req.method === 'DELETE') {
+      const auth = verifyToken((req.headers.authorization || '').replace('Bearer ', ''));
+      if (!auth) return send(res, 401, { error: 'login_required' });
+      if (pool) await pool.query('DELETE FROM maof_creations WHERE id=$1 AND email=$2', [Number(delMatch[1]), auth.email]);
+      return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/build' && req.method === 'POST') {
       const b = await readBody(req);
