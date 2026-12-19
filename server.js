@@ -279,14 +279,25 @@ Requirements:
     if (url.pathname === '/api/video' && req.method === 'POST') {
       const b = await readBody(req);
       if (!b.prompt) return send(res, 400, { error: 'missing_prompt' });
-      if (NOVAI_KEY) {
-        const nr = await novai('/v1/video/generations', {
-          method: 'POST',
-          body: JSON.stringify({ model: 'cogvideox-flash', prompt: b.prompt })
-        });
-        const nj = nr.json || {};
-        const nid = nj.id || nj.task_id || (nj.data && (nj.data.id || nj.data.task_id));
-        if (nr.status >= 200 && nr.status < 300 && nid) return send(res, 200, { id: 'novai:' + String(nid) });
+      let novaiDetail = '';
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (NOVAI_KEY) {
+          const nr = await novai('/v1/video/generations', {
+            method: 'POST',
+            body: JSON.stringify({ model: 'cogvideox-flash', prompt: b.prompt })
+          });
+          const nj = nr.json || {};
+          const nid = nj.id || nj.task_id || (nj.data && (nj.data.id || nj.data.task_id));
+          if (nr.status >= 200 && nr.status < 300 && nid) return send(res, 200, { id: 'novai:' + String(nid) });
+          novaiDetail = (nr.text || '').slice(0, 250);
+        }
+        const payload = { model: 'agnes-video-2.5-flash', mode: 'text', prompt: b.prompt, aspect_ratio: b.aspectRatio || '16:9' };
+        const r = await agnes('/v1/videos', { method: 'POST', body: JSON.stringify(payload) });
+        const j = r.json || {};
+        const id = j.video_id || j.id || j.task_id || (j.data && (j.data.video_id || j.data.id));
+        if (r.status >= 200 && r.status < 300 && id) return send(res, 200, { id: String(id) });
+        if (attempt === 11) return send(res, 502, { error: 'video_failed', detail: ('novai: ' + novaiDetail + ' | agnes: ' + (r.text || '')).slice(0, 600) });
+        await new Promise((resolve) => setTimeout(resolve, 20000));
       }
       const payload = {
         model: 'agnes-video-2.5-flash',
