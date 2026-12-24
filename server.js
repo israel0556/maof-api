@@ -16,7 +16,7 @@ let pool = null;
 if (process.env.DATABASE_URL) {
   try {
     const { Pool } = require('pg');
-    pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL.includes('render.com') ? { rejectUnauthorized: false } : undefined });
+    pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: /render\.com|neon\.tech|sslmode=require/.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined });
     pool.query(`CREATE TABLE IF NOT EXISTS maof_creations (id SERIAL PRIMARY KEY, email TEXT NOT NULL, type TEXT NOT NULL, title TEXT, content TEXT, created_at TIMESTAMPTZ DEFAULT now())`).catch(e => console.error('db creations', e.message));
     pool.query(`CREATE TABLE IF NOT EXISTS maof_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, pass_hash TEXT, picture TEXT, provider TEXT DEFAULT 'email', created_at TIMESTAMPTZ DEFAULT now())`).catch(e => console.error('db init', e.message));
   } catch (e) { console.error('pg load', e.message); }
