@@ -237,6 +237,27 @@ Requirements:
       const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
       return send(res, 200, { html, name: titleMatch ? titleMatch[1].trim() : prompt.slice(0, 40) });
     }
+    if (url.pathname === '/api/ask' && req.method === 'POST') {
+      const b = await readBody(req);
+      const question = String(b.question || '').trim().slice(0, 2000);
+      if (!question) return send(res, 400, { error: 'missing_question' });
+      const context = String(b.context || '').slice(0, 6000);
+      const sys = 'אתה עוזר אישי ללימוד גמרא (ש"ס) באתר עברי. ענה בעברית ברורה וידידותית, בקצרה אבל לעומק. הסבר מילים בארמית, את מהלך הסוגיה, ומי אמר מה. אם ניתן הקשר (טקסט הדף ממאגר ספריא), בסס את התשובה עליו וציין זאת. אל תמציא ציטוטים; אם אינך בטוח, אמור זאת. אינך פוסק הלכה — לשאלות הלכה מעשיות הפנה לרב.';
+      const userMsg = (context ? 'הקשר מהדף:\n' + context + '\n\n' : '') + 'שאלה: ' + question;
+      const tryAsk = async (fn, model) => {
+        const r = await fn('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model, messages: [{ role: 'system', content: sys }, { role: 'user', content: userMsg }], temperature: 0.5, max_tokens: 1200 }) });
+        const content = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+        if (!content) throw new Error('empty ' + r.status);
+        return content.trim();
+      };
+      let answer = null; let lastErr = null;
+      const attempts = [[agnes, 'agnes-2.5-flash'], [agnes, 'agnes-2.0-flash'], [novai, 'glm-4.7-flash'], [novai, 'glm-4.6v-flash']];
+      for (const [fn, model] of attempts) {
+        try { answer = await tryAsk(fn, model); if (answer) break; } catch (e) { lastErr = e; }
+      }
+      if (!answer) return send(res, 502, { error: 'ask_failed', detail: String(lastErr && lastErr.message || '').slice(0, 200) });
+      return send(res, 200, { answer });
+    }
     if (url.pathname === '/api/voice' && req.method === 'POST') {
       const b = await readBody(req);
       const text = String(b.text || '').trim();
