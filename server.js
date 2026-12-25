@@ -264,15 +264,16 @@ Requirements:
       if (!image.startsWith('data:image/') || image.length > 8000000) return send(res, 400, { error: 'missing_image' });
       const prompt = 'זוהי תמונה של דף גמרא (תלמוד בבלי). זהה את המסכת, הדף והעמוד. חפש את הכותרת בראש הדף (שם המסכת ומספר הדף) ואת הטקסט. החזר ONLY JSON תקין בלי markdown בצורה: {"tractate_he":"שם המסכת בעברית","tractate_en":"Sefaria English name e.g. Berakhot, Shabbat, Eruvin, Pesachim, Yoma, Sukkah, Beitzah, Rosh Hashanah, Taanit, Megillah, Moed Katan, Chagigah, Yevamot, Ketubot, Nedarim, Nazir, Sotah, Gittin, Kiddushin, Bava Kamma, Bava Metzia, Bava Batra, Sanhedrin, Makkot, Shevuot, Avodah Zarah, Horayot, Zevachim, Menachot, Chullin, Bekhorot, Arakhin, Temurah, Keritot, Meilah, Niddah","daf":2,"amud":"a או b","first_words":"המילים הראשונות של הגמרא בדף","confidence":"high/medium/low"}. אם לא ניתן לזהות, החזר {"error":"not_identified"}.';
       const tryId = async (fn, model) => {
-        const r = await fn('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image } }] }], temperature: 0.1, max_tokens: 500 }) });
-        const content = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
-        if (!content) throw new Error('empty ' + r.status);
+        const r = await fn('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: image } }, { type: 'text', text: prompt }] }], temperature: 0.1, max_tokens: 3000 }) });
+        const msg = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message;
+        const content = msg && (msg.content || msg.reasoning_content);
+        if (!content) throw new Error('empty ' + r.status + ' ' + JSON.stringify(r.json || {}).slice(0, 300));
         const m = content.match(/\{[\s\S]*\}/);
         if (!m) throw new Error('no_json');
         return JSON.parse(m[0]);
       };
       let result = null; let lastErr = null;
-      const attempts = [[novai, 'glm-4.6v-flash'], [novai, 'glm-4.1v-thinking-flash'], [agnes, 'agnes-2.5-flash']];
+      const attempts = [[novai, 'glm-4.6v-flash'], [agnes, 'agnes-2.5-flash'], [agnes, 'agnes-2.0-flash'], [novai, 'glm-4.1v-thinking-flash']];
       for (const [fn, model] of attempts) {
         try { result = await tryId(fn, model); if (result) break; } catch (e) { lastErr = e; }
       }
